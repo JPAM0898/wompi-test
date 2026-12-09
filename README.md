@@ -102,11 +102,11 @@ El archivo generado en `output/approved_transactions_summary.parquet` (compresi�
 
 ---
 
-## Supuestos y decisiones de ingeniería
+## Supuestos y reglas de negocio
 
 1. **Fecha de la transacción (`created_at` vs. `updated_at`):**
    - Al perfilar `transactions_50k.jsonl` se identificaron **112 transacciones** cuyo `created_at` y `updated_at` caen en días calendario distintos (cruzan medianoche).
-   - **Supuesto:** se utiliza `created_at` como fecha de la transacción (`transaction_date`), criterio estándar para reportes de volumen transaccional por fecha de originación.
+   - **Supuesto:** se utiliza `created_at` como fecha de la transacción (`transaction_date`), criterio para reportes de volumen transaccional por fecha de originación.
 2. **Zona horaria:**
    - Los timestamps del archivo fuente (`YYYY-MM-DD HH:MM:SS`) no incluyen offset de zona horaria.
    - **Supuesto:** se truncan a fecha tal como vienen en la fuente (sin desplazamiento horario). En un entorno productivo suponiendo Colombia, el pipeline normalizaría explícitamente desde UTC a `America/Bogota` (`UTC-5`) antes de agrupar por día de negocio.
@@ -116,8 +116,8 @@ El archivo generado en `output/approved_transactions_summary.parquet` (compresi�
 4. **Filtro de estado y tipo de pago:**
    - Solo se contabilizan transacciones con `status == "APPROVED"` y `payment_method_type.type == "CARD"`. En el dataset actual existen 42,427 `APPROVED`, 7,031 `DECLINED` y 542 `ERROR` (todas tipo `CARD`).
    - Las combinaciones `(bin, transaction_date)` sin transacciones aprobadas se omiten (no se rellenan con ceros).
-5. **Deduplicación defensiva:**
-   - Aunque el archivo actual no contiene `id` duplicados (50,000 IDs únicos), el ETL aplica deduplicación determinística por `id` conservando el registro más reciente por `created_at`, protegiendo la agregación ante reenvíos o eventos repetidos.
+5. **Deduplicación:**
+   - El ETL aplica deduplicación determinística por `id` conservando el registro más reciente por `created_at`, protegiendo la agregación ante reenvíos o eventos repetidos.
 6. **Privacidad y minimización de datos (PII):**
    - El campo `payment_method_type.extra.card_holder` y otros metadatos no necesarios se descartan inmediatamente durante la lectura en streaming y nunca entran al DataFrame en memoria.
 7. **Idempotencia garantizada:**
@@ -126,15 +126,14 @@ El archivo generado en `output/approved_transactions_summary.parquet` (compresi�
 
 ---
 
-## Análisis técnico y supuestos adicionales
-
+## Análisis técnico y escalabilidad
 ### Elección del motor: Pandas + PyArrow vs. alternativas
 
-Para un archivo de 50,000 registros (~22.6 MB), elegí **Pandas + PyArrow** porque es la opción más simple y mantenible para este volumen, evitando sobre-ingeniería como levantar un entorno de PySpark. Los puntos débiles habituales de Pandas se mitigaron desde el diseño: la lectura del JSONL se hace en streaming extrayendo únicamente los campos necesarios (sin cargar objetos anidados pesados y descartando PII desde el inicio) y el archivo Parquet se escribe con un esquema explícito de PyArrow.
+Para un archivo de 50,000 registros (~22.6 MB), elegí **Pandas + PyArrow** porque es la opción más simple y mantenible para este volumen, evitando sobre-ingeniería como levantar un entorno de PySpark. Los puntos débiles habituales de Pandas se mitigaron desde el diseño: la lectura del JSONL se hace en streaming extrayendo únicamente los campos necesarios (sin cargar objetos anidados pesados y descartando PII desde el inicio), el archivo Parquet se escribe con un esquema explícito de PyArrow.
 
-- **Por qué Pandas + PyArrow aquí:** corre en ~0.25–0.30 s, mantiene control fino fila por fila sobre registros malformados o inválidos, es fácil de testear y produce una salida idempotente byte a byte. Su límite natural aparece si el archivo creciera a decenas de GB en un solo nodo, donde habría que procesar por chunks o cambiar el motor de transformación.
-- **Cuándo usaría Polars (`scan_ndjson` en modo Lazy):** si el archivo creciera al rango de 10–50 GB en una sola máquina. Polars permite leer JSON anidado directamente (`payment_method_type.extra.bin`), escribir Parquet de forma nativa y ejecutar en modo *streaming* sin agotar la RAM, con menos código de ingesta — a cambio de tener menos granularidad para auditar y clasificar el motivo de error de cada fila inválida.
-- **Cuándo usaría PySpark / AWS Glue / Databricks Lakeflow:** únicamente en un escenario distribuido (cientos de GB o TB). Para 22 MB añade fricción innecesaria (dependencia de Java/JVM, tiempo de arranque y salida particionada en carpeta en lugar de un único archivo `.parquet`, costo de cloud).
+- **Pandas + PyArrow:** corre en ~0.25–0.30 s, mantiene control fino fila por fila sobre registros malformados o inválidos, es fácil de testear y produce una salida idempotente byte a byte. Su límite natural aparece si el archivo creciera a decenas de GB en un solo nodo, donde habría que procesar por chunks o cambiar el motor de transformación.
+- **Cuándo usaría Polars (`scan_ndjson` en modo Lazy):** si el archivo creciera al rango de 5–50 GB en una sola máquina. Polars permite leer JSON anidado directamente (`payment_method_type.extra.bin`), escribir Parquet de forma nativa y ejecutar en modo *streaming* sin agotar la RAM, con menos código de ingesta — a cambio de tener menos granularidad para auditar y clasificar el motivo de error de cada fila inválida.
+- **Cuándo usaría PySpark / AWS Glue / Databricks Lakeflow:** únicamente en un escenario distribuido (cientos de GB o TB). Para 22 MB añade fricción innecesaria (dependencia de Java/JVM, tiempo de arranque y salida particionada en carpeta en lugar de un único archivo `.parquet`, costos de cloud).
 
 Gracias a la separación por capas (`reader`, `etl`, `main`), migrar el motor de transformación a **Polars**, **DuckDB** o **PySpark** si el volumen creciera en producción no requeriría rehacer la arquitectura del pipeline.
 
