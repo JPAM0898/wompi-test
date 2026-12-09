@@ -1,0 +1,7 @@
+# Core ETL dependencies (compatible with Python 3.10–3.14)
+pandas>=2.2.0,<4.0.0
+pyarrow>=17.0.0
+
+# Quality & testing dependencies (used by `make test` and `make lint`)
+pytest>=8.0.0
+ruff>=0.6.0
