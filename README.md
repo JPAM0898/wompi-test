@@ -1,4 +1,4 @@
-# ETL Trasancciones con tarjeta — Resumen Diario por BIN
+# ETL Transacciones con tarjeta — Resumen Diario por BIN
 
 Pipeline ETL en Python que procesa registros de transacciones con tarjeta en formato JSON Lines (`transactions_50k.jsonl`) y genera una vista resumida diaria por **BIN (Bank Identification Number)** en formato **Parquet**, garantizando esquema, precisión e idempotencia.
 
